@@ -22,6 +22,14 @@ func ParseProxy(mapping map[string]any, options ...ProxyOption) (C.Proxy, error)
 		ProviderName: opt.ProviderName,
 	}
 
+	var masks outbound.MaskOptions
+	if err := decoder.Decode(mapping, &masks); err != nil {
+		return nil, err
+	}
+	if err := basicOption.ConfigureMasks(masks); err != nil {
+		return nil, err
+	}
+
 	var (
 		proxy outbound.ProxyAdapter
 		err   error
