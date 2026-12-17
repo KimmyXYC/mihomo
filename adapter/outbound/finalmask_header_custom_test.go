@@ -1,3 +1,5 @@
+//go:build !go1.27 || legacy
+
 package outbound
 
 import (
@@ -210,39 +212,18 @@ func TestHeaderCustomConn_InjectsOnFirstWriteOnly(t *testing.T) {
 	}
 }
 
-func TestHeaderCustomConn_RandomGroupSelectedPerConnection(t *testing.T) {
-	// Two distinguishable client profiles — each connection must inject
-	// exactly one profile's bytes (never both).
-	cfg := &headerCustomSettings{
-		groups: []headerCustomGroup{
-			{packets: []headerCustomEntry{{data: []byte("PROFILE-A")}}},
-			{packets: []headerCustomEntry{{data: []byte("PROFILE-B")}}},
-		},
+func TestHeaderCustomConn_Rounds(t *testing.T) {
+	cfg := &headerCustomSettings{groups: []headerCustomGroup{
+		{packets: []headerCustomEntry{{data: []byte("A")}}},
+		{packets: []headerCustomEntry{{data: []byte("B")}}},
+	}}
+	rc := newRecordConn()
+	conn := newHeaderCustomConn(rc, cfg)
+	if _, err := conn.Write([]byte("X")); err != nil {
+		t.Fatal(err)
 	}
-	seenA, seenB := false, false
-	for i := 0; i < 50; i++ {
-		rc := newRecordConn()
-		conn := newHeaderCustomConn(rc, cfg)
-		if _, err := conn.Write([]byte("X")); err != nil {
-			t.Fatal(err)
-		}
-		if len(rc.writes) != 2 {
-			t.Fatalf("iter %d: got %d writes, want 2", i, len(rc.writes))
-		}
-		switch string(rc.writes[0]) {
-		case "PROFILE-A":
-			seenA = true
-		case "PROFILE-B":
-			seenB = true
-		default:
-			t.Errorf("iter %d: unexpected injected bytes %q", i, rc.writes[0])
-		}
-		if string(rc.writes[1]) != "X" {
-			t.Errorf("iter %d: user payload lost", i)
-		}
-	}
-	if !seenA || !seenB {
-		t.Errorf("random selection not diverse: seenA=%v seenB=%v", seenA, seenB)
+	if got := string(rc.total()); got != "ABX" {
+		t.Fatal(got)
 	}
 }
 

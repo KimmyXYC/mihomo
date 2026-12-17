@@ -1,6 +1,9 @@
+//go:build !go1.27 || legacy
+
 package outbound
 
 import (
+	"bytes"
 	cryptorand "crypto/rand"
 	"encoding/base64"
 	"encoding/hex"
@@ -19,8 +22,7 @@ import (
 // https://xtls.github.io/ru/config/transports/finalmask.html#header-custom
 //
 // Note: randRange is the range of byte VALUES (default "0-255"), not the range
-// of byte COUNT. The COUNT is given by rand. Per spec, servers/errors are
-// server-side only and are not exposed here.
+// of byte COUNT. The COUNT is given by rand.
 func parseHeaderCustomLayer(s FinalMaskLayerSettings) (finalMaskLayer, error) {
 	cfg, err := parseHeaderCustomSettings(s)
 	if err != nil {
@@ -43,7 +45,8 @@ type HeaderCustomPacket struct {
 }
 
 type headerCustomSettings struct {
-	groups []headerCustomGroup
+	groups  []headerCustomGroup
+	servers []headerCustomGroup
 }
 
 type headerCustomGroup struct {
@@ -58,28 +61,31 @@ type headerCustomEntry struct {
 }
 
 func parseHeaderCustomSettings(s FinalMaskLayerSettings) (*headerCustomSettings, error) {
-	if len(s.Clients) == 0 {
+	if len(s.Clients)+len(s.Servers) == 0 {
 		return nil, nil
 	}
-
-	groups := make([]headerCustomGroup, 0, len(s.Clients))
-	for gi, clientGroup := range s.Clients {
-		entries := make([]headerCustomEntry, 0, len(clientGroup))
-		for pi, p := range clientGroup {
-			entry, err := p.parse()
-			if err != nil {
-				return nil, fmt.Errorf("header-custom: clients[%d][%d]: %w", gi, pi, err)
+	parse := func(side string, rounds [][]HeaderCustomPacket) ([]headerCustomGroup, error) {
+		groups := make([]headerCustomGroup, len(rounds))
+		for i, round := range rounds {
+			for j, p := range round {
+				entry, err := p.parse()
+				if err != nil {
+					return nil, fmt.Errorf("header-custom: %s[%d][%d]: %w", side, i, j, err)
+				}
+				groups[i].packets = append(groups[i].packets, entry)
 			}
-			entries = append(entries, entry)
 		}
-		if len(entries) > 0 {
-			groups = append(groups, headerCustomGroup{packets: entries})
-		}
+		return groups, nil
 	}
-	if len(groups) == 0 {
-		return nil, nil
+	clients, err := parse("clients", s.Clients)
+	if err != nil {
+		return nil, err
 	}
-	return &headerCustomSettings{groups: groups}, nil
+	servers, err := parse("servers", s.Servers)
+	if err != nil {
+		return nil, err
+	}
+	return &headerCustomSettings{groups: clients, servers: servers}, nil
 }
 
 func (p *HeaderCustomPacket) parse() (headerCustomEntry, error) {
@@ -239,52 +245,70 @@ func (l *headerCustomLayer) wrap(conn net.Conn) net.Conn {
 
 type headerCustomConn struct {
 	net.Conn
-	mu        sync.Mutex
-	cfg       *headerCustomSettings
-	injected  bool
-	injectErr error
+	once sync.Once
+	cfg  *headerCustomSettings
+	err  error
 }
 
 func newHeaderCustomConn(conn net.Conn, cfg *headerCustomSettings) *headerCustomConn {
 	return &headerCustomConn{Conn: conn, cfg: cfg}
 }
 
-func (c *headerCustomConn) Write(data []byte) (int, error) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
+func (c *headerCustomConn) handshake() {
+	for i := 0; i < len(c.cfg.groups) || i < len(c.cfg.servers); i++ {
+		if i < len(c.cfg.groups) {
+			for _, entry := range c.cfg.groups[i].packets {
+				time.Sleep(entry.delay)
+				data, err := entry.bytes()
+				if err != nil {
+					c.err = err
+					return
+				}
+				n, err := c.Conn.Write(data)
+				if err != nil {
+					c.err = err
+					return
+				}
+				if n != len(data) {
+					c.err = io.ErrShortWrite
+					return
+				}
+			}
+		}
+		if i < len(c.cfg.servers) {
+			for _, entry := range c.cfg.servers[i].packets {
+				data := make([]byte, len(entry.data)+entry.randSize)
+				if _, err := io.ReadFull(c.Conn, data); err != nil {
+					c.err = err
+					return
+				}
+				if entry.randSize == 0 && !bytes.Equal(data, entry.data) {
+					c.err = fmt.Errorf("header-custom: server header mismatch")
+					return
+				}
+			}
+		}
+	}
+}
 
+func (c *headerCustomConn) Write(data []byte) (int, error) {
 	if len(data) == 0 {
 		return 0, nil
 	}
-	if !c.injected {
-		c.injectErr = c.injectPackets()
-		c.injected = true
-	}
-	if c.injectErr != nil {
-		return 0, c.injectErr
+	c.once.Do(c.handshake)
+	if c.err != nil {
+		return 0, c.err
 	}
 	return c.Conn.Write(data)
 }
 
-func (c *headerCustomConn) injectPackets() error {
-	// Pick one client profile at random per connection.
-	group := c.cfg.groups[rand.IntN(len(c.cfg.groups))]
-	for _, entry := range group.packets {
-		if entry.delay > 0 {
-			time.Sleep(entry.delay)
-		}
-		data, err := entry.bytes()
-		if err != nil {
-			return err
-		}
-		if len(data) == 0 {
-			continue
-		}
-		if n, err := c.Conn.Write(data); err != nil {
-			return err
-		} else if n != len(data) {
-			return io.ErrShortWrite
-		}
+func (c *headerCustomConn) Read(data []byte) (int, error) {
+	if len(data) == 0 {
+		return 0, nil
 	}
-	return nil
+	c.once.Do(c.handshake)
+	if c.err != nil {
+		return 0, c.err
+	}
+	return c.Conn.Read(data)
 }

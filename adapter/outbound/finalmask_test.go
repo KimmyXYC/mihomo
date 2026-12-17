@@ -1,9 +1,10 @@
+//go:build !go1.27 || legacy
+
 package outbound
 
 import (
 	"io"
 	"net"
-	"testing"
 	"time"
 
 	"github.com/metacubex/mihomo/common/utils"
@@ -43,25 +44,4 @@ func (r *recordConn) total() []byte {
 		out = append(out, w...)
 	}
 	return out
-}
-
-func TestMaskChainOrder(t *testing.T) {
-	var b BasicOption
-	var o MaskOptions
-	for _, s := range []string{"inner", "outer"} {
-		o.FinalMask.TCP = append(o.FinalMask.TCP, FinalMaskLayer{Type: "header-custom", Settings: FinalMaskLayerSettings{Clients: [][]HeaderCustomPacket{{{Type: "str", Packet: s}}}}})
-	}
-	if err := b.ConfigureMasks(o); err != nil {
-		t.Fatal(err)
-	}
-	raw := newRecordConn()
-	c := b.masks.wrap(raw)
-	for _, s := range []string{"X", "Y"} {
-		if _, err := c.Write([]byte(s)); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if got := string(raw.total()); got != "innerouterXY" {
-		t.Fatal(got)
-	}
 }

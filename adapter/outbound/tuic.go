@@ -118,11 +118,13 @@ func (t *Tuic) dial(ctx context.Context) (quicConn *quic.Conn, err error) {
 			return nil, err
 		}
 	}
-	_, quicConn, err = common.DialQuic(ctx, t.addr, t.DialOptions(), t.dialer, tlsConfig, t.quicConfig, common.DialQuicOption{Early: t.option.ReduceRtt})
+	_, quicConn, err = common.DialQuic(ctx, t.addr, t.DialOptions(), t.dialer, tlsConfig, t.option.masks.quic.config(t.quicConfig), common.DialQuicOption{Early: t.option.ReduceRtt})
 	if err != nil {
 		return nil, err
 	}
-	common.SetCongestionController(quicConn, t.option.CongestionController, t.option.CWND, t.option.BBRProfile)
+	if !t.option.masks.quic.congestion(quicConn) {
+		common.SetCongestionController(quicConn, t.option.CongestionController, t.option.CWND, t.option.BBRProfile)
+	}
 	return quicConn, nil
 }
 

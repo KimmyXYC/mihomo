@@ -67,6 +67,9 @@ func ConvertsV2Ray(buf []byte) ([]map[string]any, error) {
 			hysteria["up"] = up
 			hysteria["skip-cert-verify"], _ = strconv.ParseBool(query.Get("insecure"))
 
+			if !importFinalMask(urlHysteria, hysteria) {
+				continue
+			}
 			proxies = append(proxies, hysteria)
 
 		case "hysteria2", "hy2", "hysteria2+realm", "hy2+realm":
@@ -118,6 +121,9 @@ func ConvertsV2Ray(buf []byte) ([]map[string]any, error) {
 				hysteria2["password"] = decoded
 			}
 
+			if !importFinalMask(urlHysteria2, hysteria2) {
+				continue
+			}
 			proxies = append(proxies, hysteria2)
 
 		case "tuic":
@@ -161,6 +167,9 @@ func ConvertsV2Ray(buf []byte) ([]map[string]any, error) {
 				tuic["udp-relay-mode"] = udpRelayMode
 			}
 
+			if !importFinalMask(urlTUIC, tuic) {
+				continue
+			}
 			proxies = append(proxies, tuic)
 
 		case "trojan":
@@ -226,6 +235,9 @@ func ConvertsV2Ray(buf []byte) ([]map[string]any, error) {
 				trojan["fingerprint"] = pcs
 			}
 
+			if !importFinalMask(urlTrojan, trojan) {
+				continue
+			}
 			proxies = append(proxies, trojan)
 
 		case "vless":
@@ -248,6 +260,9 @@ func ConvertsV2Ray(buf []byte) ([]map[string]any, error) {
 			}
 			if encryption := query.Get("encryption"); encryption != "" {
 				vless["encryption"] = encryption
+			}
+			if !importFinalMask(urlVLess, vless) {
+				continue
 			}
 			proxies = append(proxies, vless)
 
@@ -272,6 +287,9 @@ func ConvertsV2Ray(buf []byte) ([]map[string]any, error) {
 				vmess["cipher"] = "auto"
 				if encryption := query.Get("encryption"); encryption != "" {
 					vmess["cipher"] = encryption
+				}
+				if !importFinalMask(urlVMess, vmess) {
+					continue
 				}
 				proxies = append(proxies, vmess)
 				continue
@@ -739,4 +757,25 @@ func uniqueName(names map[string]int, name string) string {
 		names[name] = index
 	}
 	return name
+}
+
+// Do not silently turn a malformed masked link into an unmasked connection.
+func importFinalMask(u *url.URL, proxy map[string]any) bool {
+	if !strings.Contains(u.RawQuery, "fm=") {
+		return true
+	}
+	query, err := url.ParseQuery(u.RawQuery)
+	if err != nil {
+		return false
+	}
+	values, ok := query["fm"]
+	if !ok {
+		return true
+	}
+	var fm map[string]any
+	if len(values) != 1 || json.Unmarshal([]byte(values[0]), &fm) != nil || fm == nil {
+		return false
+	}
+	proxy["finalmask"] = fm
+	return true
 }

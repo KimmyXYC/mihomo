@@ -216,10 +216,7 @@ func (b *BasicOption) NewDialer(opts []dialer.Option) C.Dialer {
 			cDialer = dialer.NewDialer(opts...)
 		}
 	}
-	if len(b.masks) > 0 {
-		return &finalMaskDialer{cDialer, b.masks}
-	}
-	return cDialer
+	return b.masks.dialer(cDialer)
 }
 
 func (b *BasicOption) NewTunnel() C.Tunnel {

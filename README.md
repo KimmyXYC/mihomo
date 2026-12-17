@@ -45,7 +45,9 @@ Documentation can be found in [mihomo Docs](https://wiki.metacubex.one/).
 ## For development
 
 Requirements:
-[Go 1.20 or newer](https://go.dev/dl/)
+[Go 1.27 or newer](https://go.dev/dl/) for the default build with Xray FinalMask.
+Go 1.20–1.26 can build the [limited compatibility version](docs/finalmask.md)
+with `go build -modfile=legacy.mod -tags legacy`.
 
 Build mihomo:
 

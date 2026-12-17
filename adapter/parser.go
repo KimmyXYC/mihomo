@@ -255,7 +255,7 @@ func ParseProxy(mapping map[string]any, options ...ProxyOption) (C.Proxy, error)
 		}
 	}
 
-	proxy = outbound.NewAutoCloseProxyAdapter(proxy)
+	proxy = outbound.NewAutoCloseProxyAdapter(basicOption.WithMaskSource(proxy))
 	return NewProxy(proxy), nil
 }
 

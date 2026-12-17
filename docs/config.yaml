@@ -397,7 +397,7 @@ proxies: # socks5
   #     interval: 10-20  # 毫秒，可用 intervals 列表覆盖
   #     max-split: 0     # 0 不限，或设为 "2-4"，最后一片包含剩余数据
   #
-  # FinalMask 仅支持 TCP。第一层最靠近套接字，写入按列表逆序处理。
+  # FinalMask 支持 TCP、UDP 和 quicParams，详见 docs/finalmask.md。写入按列表顺序处理，最后一层最靠近套接字。
   # 同时启用时，先处理 SNI 分片，再处理 fragment，最后经过 finalmask。
   # - name: "direct-mask"
   #   type: direct
@@ -408,13 +408,18 @@ proxies: # socks5
   #           packets: tlshello
   #           lengths: [1, "5-10", "100-200"]  # 列表用尽后重复最后一项，最后一项必须为正
   #           delays: [0]  # 默认 0 毫秒，相邻无延时 TLS 记录合并写入
-  #           max-split: 4
-  #       # 仅在服务端支持对应前缀时使用 header-custom。每条连接随机选一组，按顺序发送。
+  #           maxSplit: 4
+  #       # 仅在服务端支持对应前缀时使用 header-custom。按轮次依次发送 clients[i]、读取 servers[i]。
   #       # - type: header-custom
   #       #   settings:
   #       #     clients:
   #       #       - - {type: str, packet: "hello"}  # 也支持 hex、base64、array
-  #       #         - {delay: 1, rand: 4, rand-range: "65-90"}
+  #       #         - {delay: 1, rand: 4, randRange: "65-90"}
+  #       #     servers:
+  #       #       - - {type: str, packet: "reply"}
+  #     udp:
+  #       - type: salamander
+  #         settings: {password: "replace-with-server-password"}
 
   - name: "socks"
     type: socks5
