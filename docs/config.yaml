@@ -375,6 +375,47 @@ dns:
     # "rule-set:global,dns": 8.8.8.8
 
 proxies: # socks5
+  # TCP 出站分片示例，以下配置均放在单个节点内，默认关闭。
+  # direct 处理应用流量，代理节点处理到代理服务器的外层 TCP 连接。
+  # 首次非空写入需包含完整的首条 TLS 记录，未识别到 ClientHello 时原样发送。
+  # 两种 SNI 模式互斥，在首个域名标签处随机切分，无 SNI 时原样发送。
+  # - name: "direct-record"
+  #   type: direct
+  #   tls-record-fragment: true  # 重组为两条 TLS 记录，一次写入
+  # - name: "direct-segment"
+  #   type: direct
+  #   tls-fragment: true  # 分两次写入，实际 TCP 分段由系统决定
+  #   tls-fragment-fallback-delay: 500ms  # 0–10s，Linux 原生 TCP 可根据 ACK 提前结束等待
+  #
+  # 按长度分片。tlshello 拆分 TLS 记录，数字范围如 "1-3" 拆分第 1 到 3 次 TCP 写入。
+  # - name: "direct-fragment"
+  #   type: direct
+  #   fragment:
+  #     enabled: true
+  #     packets: tlshello
+  #     length: 100-200  # 字节，可用 lengths 列表覆盖
+  #     interval: 10-20  # 毫秒，可用 intervals 列表覆盖
+  #     max-split: 0     # 0 不限，或设为 "2-4"，最后一片包含剩余数据
+  #
+  # FinalMask 仅支持 TCP。第一层最靠近套接字，写入按列表逆序处理。
+  # 同时启用时，先处理 SNI 分片，再处理 fragment，最后经过 finalmask。
+  # - name: "direct-mask"
+  #   type: direct
+  #   finalmask:
+  #     tcp:
+  #       - type: fragment
+  #         settings:
+  #           packets: tlshello
+  #           lengths: [1, "5-10", "100-200"]  # 列表用尽后重复最后一项，最后一项必须为正
+  #           delays: [0]  # 默认 0 毫秒，相邻无延时 TLS 记录合并写入
+  #           max-split: 4
+  #       # 仅在服务端支持对应前缀时使用 header-custom。每条连接随机选一组，按顺序发送。
+  #       # - type: header-custom
+  #       #   settings:
+  #       #     clients:
+  #       #       - - {type: str, packet: "hello"}  # 也支持 hex、base64、array
+  #       #         - {delay: 1, rand: 4, rand-range: "65-90"}
+
   - name: "socks"
     type: socks5
     server: server

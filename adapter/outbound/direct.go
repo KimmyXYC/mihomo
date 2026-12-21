@@ -15,6 +15,7 @@ import (
 type Direct struct {
 	*Base
 	loopBack *loopback.Detector
+	masks    maskChain
 }
 
 type DirectOption struct {
@@ -33,7 +34,7 @@ func (d *Direct) DialContext(ctx context.Context, metadata *C.Metadata) (C.Conn,
 	if err != nil {
 		return nil, err
 	}
-	return d.loopBack.NewConn(NewConn(c, d)), nil
+	return d.loopBack.NewConn(NewConn(d.masks.wrap(c), d)), nil
 }
 
 // ListenPacketContext implements C.ProxyAdapter
@@ -94,6 +95,7 @@ func NewDirectWithOption(option DirectOption) *Direct {
 			RoutingMark:  option.RoutingMark,
 			Prefer:       option.IPVersion,
 		}),
+		masks:    option.masks,
 		loopBack: loopback.NewDetector(),
 	}
 }

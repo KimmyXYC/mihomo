@@ -191,6 +191,7 @@ func (b *Base) Close() error {
 }
 
 type BasicOption struct {
+	masks       maskChain   `proxy:"-"`
 	TFO         bool        `proxy:"tfo,omitempty"`
 	MPTCP       bool        `proxy:"mptcp,omitempty"`
 	Interface   string      `proxy:"interface-name,omitempty"`
@@ -214,6 +215,9 @@ func (b *BasicOption) NewDialer(opts []dialer.Option) C.Dialer {
 		} else {
 			cDialer = dialer.NewDialer(opts...)
 		}
+	}
+	if len(b.masks) > 0 {
+		return &finalMaskDialer{cDialer, b.masks}
 	}
 	return cDialer
 }

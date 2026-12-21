@@ -78,6 +78,21 @@ func IsValidTLSVersion(major, minor byte) bool {
 // available in a ClientHello prefix, including the four-byte handshake header.
 // https://github.com/golang/go/blob/master/src/crypto/tls/handshake_messages.go#L300
 func ReadClientHello(data []byte) (*string, error) {
+	return readClientHello(data, nil)
+}
+
+// ClientHelloServerName returns the host name and its byte offset relative to
+// the handshake header. A failed parse returns an empty name.
+func ClientHelloServerName(data []byte) (string, int) {
+	var offset int
+	name, err := readClientHello(data, &offset)
+	if err != nil {
+		return "", 0
+	}
+	return *name, offset
+}
+
+func readClientHello(data []byte, nameOffset *int) (*string, error) {
 	if len(data) == 0 {
 		return nil, &errNeedAtLeastData{length: 1, err: ErrNoClue}
 	}
@@ -206,6 +221,9 @@ func ReadClientHello(data []byte) (*string, error) {
 						return nil, errNotClientHello
 					}
 
+					if nameOffset != nil {
+						*nameOffset = offset
+					}
 					return &serverName, nil
 				}
 				offset = nameEnd
