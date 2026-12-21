@@ -163,8 +163,7 @@ jobs:
       if: ${{ matrix.jobs.goversion == '' }}
       uses: actions/setup-go@4a3601121dd01d1626a1e23e37211e3254c1c06c
       with:
-        go-download-base-url: 'https://github.com/MetaCubeX/go/releases/download/build'
-        go-version: '1.26'
+        go-version: '1.27'
 
     - name: Set up Go
       if: ${{ matrix.jobs.goversion != '' && matrix.jobs.goversion != 'custom' }}
@@ -179,6 +178,10 @@ jobs:
       with:
         go-download-base-url: 'https://github.com/MetaCubeX/loongarch64-golang/releases/download/1.26.0'
         go-version: 1.26.0
+
+    - name: Select dependencies for older toolchains
+      if: ${{ matrix.jobs.goversion != '' || matrix.jobs.abi == '1' }}
+      run: echo "GOFLAGS=-modfile=legacy.mod" >> "$GITHUB_ENV"
 
     - name: Verify Go installation
       run: go version

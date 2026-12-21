@@ -711,10 +711,11 @@ func NewVless(option VlessOption) (*Vless, error) {
 					if err != nil {
 						return nil, err
 					}
-					_, quicConn, err := common.DialQuic(ctx, v.addr, v.DialOptions(), v.dialer, tlsConfig, cfg, common.DialQuicOption{Early: true})
+					_, quicConn, err := common.DialQuic(ctx, v.addr, v.DialOptions(), v.dialer, tlsConfig, v.option.masks.quic.config(cfg), common.DialQuicOption{Early: true})
 					if err != nil {
 						return nil, err
 					}
+					v.option.masks.quic.congestion(quicConn)
 					return quicConn, nil
 				},
 				v.option.ALPN,
@@ -907,10 +908,11 @@ func NewVless(option VlessOption) (*Vless, error) {
 						if err != nil {
 							return nil, err
 						}
-						_, quicConn, err := common.DialQuic(ctx, downloadAddr, v.DialOptions(), v.dialer, tlsConfig, cfg, common.DialQuicOption{Early: true})
+						_, quicConn, err := common.DialQuic(ctx, downloadAddr, v.DialOptions(), v.dialer, tlsConfig, v.option.masks.quic.config(cfg), common.DialQuicOption{Early: true})
 						if err != nil {
 							return nil, err
 						}
+						v.option.masks.quic.congestion(quicConn)
 						return quicConn, nil
 					},
 					downloadALPN,

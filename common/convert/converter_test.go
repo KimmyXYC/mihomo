@@ -2,6 +2,8 @@ package convert_test
 
 import (
 	"encoding/base64"
+	"encoding/json"
+	"net/url"
 	"testing"
 
 	"github.com/metacubex/mihomo/adapter"
@@ -494,4 +496,15 @@ func TestConvertsV2RaySSLegacyBase64(t *testing.T) {
 			assert.NoError(t, err)
 		})
 	}
+}
+
+func TestFinalMaskShareLink(t *testing.T) {
+	const base = "vless://bf19e85b-46e0-4df2-9a56-36f185a0bcdb@127.0.0.1:443?type=tcp&security=none&fm="
+	const fm = `{"tcp":[{"type":"header-custom","settings":{"clients":[[{"type":"str","packet":"a+b\r\n"}]],"servers":[[{"type":"str","packet":"reply"}]]}}]}`
+	nodes, err := ConvertsV2Ray([]byte(base + "%ZZ#broken\n" + base + "null#null\n" + base + url.QueryEscape(fm) + "#ok"))
+	require.NoError(t, err)
+	require.Len(t, nodes, 1)
+	got, err := json.Marshal(nodes[0]["finalmask"])
+	require.NoError(t, err)
+	require.JSONEq(t, fm, string(got))
 }
