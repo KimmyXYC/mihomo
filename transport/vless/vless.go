@@ -37,7 +37,7 @@ type DstAddr struct {
 	AddrType byte
 	Addr     []byte
 	Port     uint16
-	Mux      bool // currently used for XUDP only
+	Mux      bool // Mux.Cool or XUDP
 }
 
 // Client is vless connection generator
