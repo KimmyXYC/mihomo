@@ -24,6 +24,7 @@ import (
 	"github.com/metacubex/mihomo/transport/tuic/common"
 	"github.com/metacubex/mihomo/transport/vless"
 	"github.com/metacubex/mihomo/transport/vless/encryption"
+	vlessmux "github.com/metacubex/mihomo/transport/vless/mux"
 	"github.com/metacubex/mihomo/transport/vmess"
 	"github.com/metacubex/mihomo/transport/xhttp"
 
@@ -38,8 +39,9 @@ import (
 
 type Vless struct {
 	*Base
-	client *vless.Client
-	option *VlessOption
+	muxPool *vlessmux.Pool
+	client  *vless.Client
+	option  *VlessOption
 
 	encryption *encryption.ClientInstance
 
@@ -55,7 +57,14 @@ type Vless struct {
 	realityConfig   *tlsC.RealityConfig
 }
 
+type VlessMuxOption struct {
+	Enabled       bool `proxy:"enabled,omitempty"`
+	Concurrency   int  `proxy:"concurrency,omitempty"`
+	MaxReuseTimes int  `proxy:"max-reuse-times,omitempty"`
+}
+
 type VlessOption struct {
+	Mux VlessMuxOption `proxy:"mux,omitempty"`
 	BasicOption
 	Name              string            `proxy:"name"`
 	Server            string            `proxy:"server"`
@@ -267,10 +276,10 @@ func (v *Vless) StreamConnContext(ctx context.Context, c net.Conn, metadata *C.M
 		return nil, err
 	}
 
-	return v.streamConnContext(ctx, c, metadata)
+	return v.streamConnContext(ctx, c, metadata, false)
 }
 
-func (v *Vless) streamConnContext(ctx context.Context, c net.Conn, metadata *C.Metadata) (conn net.Conn, err error) {
+func (v *Vless) streamConnContext(ctx context.Context, c net.Conn, metadata *C.Metadata, mux bool) (conn net.Conn, err error) {
 	if ctx.Done() != nil {
 		done := N.SetupContextForConn(ctx, c)
 		defer done(&err)
@@ -280,6 +289,9 @@ func (v *Vless) streamConnContext(ctx context.Context, c net.Conn, metadata *C.M
 		if err != nil {
 			return
 		}
+	}
+	if mux {
+		return v.client.StreamConn(c, &vless.DstAddr{Mux: true})
 	}
 	if metadata.NetWork == C.UDP {
 		if v.option.PacketAddr {
@@ -350,8 +362,37 @@ func (v *Vless) dialContext(ctx context.Context) (c net.Conn, err error) {
 	return v.dialer.DialContext(ctx, "tcp", v.addr)
 }
 
+// dialMuxCarrier opens a physical VLESS Mux.Cool carrier applying FinalMask,
+// TLS, VLESS encryption, and CommandMux framing once per carrier.
+func (v *Vless) dialMuxCarrier(ctx context.Context) (net.Conn, error) {
+	raw, err := v.dialContext(ctx)
+	if err != nil {
+		return nil, err
+	}
+	c, err := v.streamTLSConn(ctx, raw, false)
+	if err == nil {
+		c, err = v.streamConnContext(ctx, c, nil, true)
+	}
+	if err != nil {
+		_ = raw.Close()
+		return nil, err
+	}
+	return c, nil
+}
+
 // DialContext implements C.ProxyAdapter
 func (v *Vless) DialContext(ctx context.Context, metadata *C.Metadata) (_ C.Conn, err error) {
+	if v.muxPool != nil {
+		c, err := v.muxPool.DialContext(ctx, vlessmux.Target{
+			Host: metadata.Host,
+			IP:   metadata.DstIP,
+			Port: metadata.DstPort,
+		})
+		if err != nil {
+			return nil, fmt.Errorf("%s mux: %w", v.addr, err)
+		}
+		return NewConn(c, v), nil
+	}
 	c, err := v.dialContext(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("%s connect error: %s", v.addr, err.Error())
@@ -420,6 +461,11 @@ func (v *Vless) ProxyInfo() C.ProxyInfo {
 // Close implements C.ProxyAdapter
 func (v *Vless) Close() error {
 	var errs []error
+	if v.muxPool != nil {
+		if err := v.muxPool.Close(); err != nil {
+			errs = append(errs, err)
+		}
+	}
 	if v.gunClient != nil {
 		if err := v.gunClient.Close(); err != nil {
 			errs = append(errs, err)
@@ -462,6 +508,23 @@ func parseVlessAddr(metadata *C.Metadata, xudp bool) *vless.DstAddr {
 }
 
 func NewVless(option VlessOption) (*Vless, error) {
+	if option.Mux.Enabled {
+		if option.Flow != "" {
+			return nil, errors.New("VLESS mux cannot be combined with flow")
+		}
+		if option.Network != "" && option.Network != "tcp" {
+			return nil, errors.New("VLESS mux requires TCP transport")
+		}
+		if option.Mux.Concurrency == 0 {
+			option.Mux.Concurrency = 8
+		}
+		if option.Mux.Concurrency < 1 || option.Mux.Concurrency > 65535 {
+			return nil, errors.New("VLESS mux concurrency must be between 1 and 65535")
+		}
+		if option.Mux.MaxReuseTimes < 0 {
+			return nil, errors.New("VLESS mux max-reuse-times must be non-negative")
+		}
+	}
 	var addons *vless.Addons
 	if len(option.Flow) >= 16 {
 		option.Flow = option.Flow[:16]
@@ -711,10 +774,11 @@ func NewVless(option VlessOption) (*Vless, error) {
 					if err != nil {
 						return nil, err
 					}
-					_, quicConn, err := common.DialQuic(ctx, v.addr, v.DialOptions(), v.dialer, tlsConfig, cfg, common.DialQuicOption{Early: true})
+					_, quicConn, err := common.DialQuic(ctx, v.addr, v.DialOptions(), v.dialer, tlsConfig, v.option.masks.QUIC().Config(cfg), common.DialQuicOption{Early: true})
 					if err != nil {
 						return nil, err
 					}
+					v.option.masks.QUIC().CongestionControl(quicConn)
 					return quicConn, nil
 				},
 				v.option.ALPN,
@@ -907,10 +971,11 @@ func NewVless(option VlessOption) (*Vless, error) {
 						if err != nil {
 							return nil, err
 						}
-						_, quicConn, err := common.DialQuic(ctx, downloadAddr, v.DialOptions(), v.dialer, tlsConfig, cfg, common.DialQuicOption{Early: true})
+						_, quicConn, err := common.DialQuic(ctx, downloadAddr, v.DialOptions(), v.dialer, tlsConfig, v.option.masks.QUIC().Config(cfg), common.DialQuicOption{Early: true})
 						if err != nil {
 							return nil, err
 						}
+						v.option.masks.QUIC().CongestionControl(quicConn)
 						return quicConn, nil
 					},
 					downloadALPN,
@@ -926,5 +991,15 @@ func NewVless(option VlessOption) (*Vless, error) {
 		}
 	}
 
+	if option.Mux.Enabled {
+		v.muxPool = vlessmux.NewPool(vlessmux.Options{
+			Concurrency:   option.Mux.Concurrency,
+			MaxReuseTimes: option.Mux.MaxReuseTimes,
+		}, v.dialMuxCarrier)
+	}
+
 	return v, nil
 }
+
+// MuxEnabled reports whether this node already multiplexes TCP streams.
+func (v *Vless) MuxEnabled() bool { return v.muxPool != nil }

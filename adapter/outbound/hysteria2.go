@@ -242,12 +242,27 @@ func NewHysteria2(option Hysteria2Option) (*Hysteria2, error) {
 					}), nil
 				})
 			}
-			return common.DialQuic(ctx, addr, outbound.DialOptions(), dialer, tlsCfg, cfg, common.DialQuicOption{Early: early})
+			return common.DialQuic(ctx, addr, outbound.DialOptions(), dialer, tlsCfg, option.masks.QUIC().Config(cfg), common.DialQuicOption{Early: early})
 		}),
 		SetBBRCongestion: func(quicConn *quic.Conn) {
-			common.SetCongestionController(quicConn, "bbr", option.CWND, option.BBRProfile)
+			if !option.masks.QUIC().CongestionControl(quicConn) {
+				common.SetCongestionController(quicConn, "bbr", option.CWND, option.BBRProfile)
+			}
 		},
 		HandshakeTimeout: time.Duration(option.HandshakeTimeout) * time.Second,
+	}
+
+	if q := option.masks.QUIC(); q != nil {
+		clientOptions.BrutalDebug = q.Debug
+		if q.BrutalUp != 0 {
+			clientOptions.SendBPS = q.BrutalUp
+		}
+		if q.BrutalDown != 0 {
+			clientOptions.ReceiveBPS = q.BrutalDown
+		}
+		if q.Congestion == "bbr" || q.Congestion == "reno" || q.Congestion == "force-brutal" {
+			clientOptions.SendBPS = 0
+		}
 	}
 
 	var serverPorts []uint16

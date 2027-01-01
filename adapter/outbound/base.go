@@ -12,6 +12,7 @@ import (
 	N "github.com/metacubex/mihomo/common/net"
 	"github.com/metacubex/mihomo/common/utils"
 	"github.com/metacubex/mihomo/component/dialer"
+	"github.com/metacubex/mihomo/component/finalmask"
 	"github.com/metacubex/mihomo/component/proxydialer"
 	"github.com/metacubex/mihomo/component/resolver"
 	C "github.com/metacubex/mihomo/constant"
@@ -191,7 +192,8 @@ func (b *Base) Close() error {
 }
 
 type BasicOption struct {
-	TFO         bool        `proxy:"tfo,omitempty"`
+	masks       *finalmask.Chain `proxy:"-"`
+	TFO         bool             `proxy:"tfo,omitempty"`
 	MPTCP       bool        `proxy:"mptcp,omitempty"`
 	Interface   string      `proxy:"interface-name,omitempty"`
 	RoutingMark int         `proxy:"routing-mark,omitempty"`
@@ -215,7 +217,48 @@ func (b *BasicOption) NewDialer(opts []dialer.Option) C.Dialer {
 			cDialer = dialer.NewDialer(opts...)
 		}
 	}
-	return cDialer
+	return b.masks.Dialer(cDialer, finalmask.DialMeta{
+		Prefer:   b.IPVersion,
+		ViaProxy: b.DialerProxy != "",
+	})
+}
+
+func (b *BasicOption) ConfigureMasks(o finalmask.Options) error {
+	chain, err := finalmask.ParseOptions(o)
+	if err != nil {
+		return err
+	}
+	b.masks = chain
+	return nil
+}
+
+func (b *BasicOption) CloseMasks() {
+	b.masks.Close()
+}
+
+type maskProxyAdapter struct {
+	ProxyAdapter
+	masks *finalmask.Chain
+}
+
+func (p maskProxyAdapter) DialContext(ctx context.Context, m *C.Metadata) (C.Conn, error) {
+	return p.ProxyAdapter.DialContext(finalmask.WithSource(ctx, m.SourceAddrPort()), m)
+}
+
+func (p maskProxyAdapter) ListenPacketContext(ctx context.Context, m *C.Metadata) (C.PacketConn, error) {
+	return p.ProxyAdapter.ListenPacketContext(finalmask.WithSource(ctx, m.SourceAddrPort()), m)
+}
+
+func (p maskProxyAdapter) Close() error {
+	p.masks.Close()
+	return p.ProxyAdapter.Close()
+}
+
+func (b *BasicOption) WithMasks(p ProxyAdapter) ProxyAdapter {
+	if b.masks != nil {
+		return maskProxyAdapter{ProxyAdapter: p, masks: b.masks}
+	}
+	return p
 }
 
 func (b *BasicOption) NewTunnel() C.Tunnel {

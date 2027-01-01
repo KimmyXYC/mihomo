@@ -7,6 +7,7 @@ import (
 	"runtime"
 
 	"github.com/metacubex/mihomo/component/dialer"
+	"github.com/metacubex/mihomo/component/finalmask"
 	"github.com/metacubex/mihomo/component/loopback"
 	"github.com/metacubex/mihomo/component/resolver"
 	C "github.com/metacubex/mihomo/constant"
@@ -15,6 +16,7 @@ import (
 type Direct struct {
 	*Base
 	loopBack *loopback.Detector
+	masks    *finalmask.Chain
 }
 
 type DirectOption struct {
@@ -29,7 +31,10 @@ func (d *Direct) DialContext(ctx context.Context, metadata *C.Metadata) (C.Conn,
 	}
 	opts := d.DialOptions()
 	opts = append(opts, dialer.WithResolver(resolver.DirectHostResolver))
-	c, err := dialer.DialContext(ctx, "tcp", metadata.RemoteAddress(), opts...)
+	c, err := d.masks.Dialer(dialer.NewDialer(opts...), finalmask.DialMeta{
+		Prefer:   d.prefer,
+		Resolver: resolver.DirectHostResolver,
+	}).DialContext(ctx, "tcp", metadata.RemoteAddress())
 	if err != nil {
 		return nil, err
 	}
@@ -44,7 +49,10 @@ func (d *Direct) ListenPacketContext(ctx context.Context, metadata *C.Metadata) 
 	if err := d.ResolveUDP(ctx, metadata); err != nil {
 		return nil, err
 	}
-	packetDialer := dialer.NewDialer(d.DialOptions()...)
+	packetDialer := d.masks.Dialer(dialer.NewDialer(d.DialOptions()...), finalmask.DialMeta{
+		Prefer:   d.prefer,
+		Resolver: resolver.DirectHostResolver,
+	})
 	pc, err := packetDialer.ListenPacket(ctx, "udp", "", metadata.AddrPort())
 	if err != nil {
 		return nil, err
@@ -94,6 +102,7 @@ func NewDirectWithOption(option DirectOption) *Direct {
 			RoutingMark:  option.RoutingMark,
 			Prefer:       option.IPVersion,
 		}),
+		masks:    option.masks,
 		loopBack: loopback.NewDetector(),
 	}
 }

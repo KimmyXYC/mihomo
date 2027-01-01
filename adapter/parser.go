@@ -5,6 +5,7 @@ import (
 
 	"github.com/metacubex/mihomo/adapter/outbound"
 	"github.com/metacubex/mihomo/common/structure"
+	"github.com/metacubex/mihomo/component/finalmask"
 	C "github.com/metacubex/mihomo/constant"
 )
 
@@ -20,6 +21,14 @@ func ParseProxy(mapping map[string]any, options ...ProxyOption) (C.Proxy, error)
 		DialerForAPI: opt.DialerForAPI,
 		TunnelForAPI: opt.TunnelForAPI,
 		ProviderName: opt.ProviderName,
+	}
+
+	var masks finalmask.Options
+	if err := decoder.Decode(mapping, &masks); err != nil {
+		return nil, err
+	}
+	if err := basicOption.ConfigureMasks(masks); err != nil {
+		return nil, err
 	}
 
 	var (
@@ -242,6 +251,7 @@ func ParseProxy(mapping map[string]any, options ...ProxyOption) (C.Proxy, error)
 	}
 
 	if err != nil {
+		basicOption.CloseMasks()
 		return nil, err
 	}
 
@@ -252,6 +262,11 @@ func ParseProxy(mapping map[string]any, options ...ProxyOption) (C.Proxy, error)
 			return nil, err
 		}
 		if muxOption.Enabled {
+			if v, ok := proxy.(*outbound.Vless); ok && v.MuxEnabled() {
+				_ = proxy.Close()
+				basicOption.CloseMasks()
+				return nil, fmt.Errorf("VLESS mux and smux are mutually exclusive")
+			}
 			wrapped, err := outbound.NewSingMux(*muxOption, proxy)
 			if err != nil {
 				_ = proxy.Close()
@@ -261,7 +276,7 @@ func ParseProxy(mapping map[string]any, options ...ProxyOption) (C.Proxy, error)
 		}
 	}
 
-	proxy = outbound.NewAutoCloseProxyAdapter(proxy)
+	proxy = outbound.NewAutoCloseProxyAdapter(basicOption.WithMasks(proxy))
 	return NewProxy(proxy), nil
 }
 
